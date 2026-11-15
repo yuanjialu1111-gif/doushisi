@@ -2053,6 +2053,51 @@
     resmap.set(name, data);
     return true;
   }
+  // 原版心跳连着 3 次没回就重连，只把旧连接丢开、不关。旧连接还活着时两条连接都往牌桌送，同一条消息处理两遍：
+  // 补进手的牌多一张、弃牌区成对、上一局的「胡」晚到压在下一局（123 手机 11-13 实测，DEC-20261115-换线关旧线）。
+  // 换连接时先把旧连接的回调换成空的再关掉；之后只认当前这条连接的消息和断开。
+  function oneSocket() {
+    var component = typeof cc !== 'undefined' && cc.mm && cc.mm.server && cc.mm.server._ws;
+    if (!component) return;
+    var proto = Object.getPrototypeOf(component);
+    if (proto._standaloneOneSocket || typeof proto._connect !== 'function' || typeof proto.tryConnecnt !== 'function') return;
+    proto._standaloneOneSocket = true;
+    var connect = proto._connect, retry = proto.tryConnecnt;
+    var retire = function (socket) {
+      if (!socket) return;
+      var ignore = function () {};
+      socket.onopen = ignore; socket.onclose = ignore; socket.onerror = ignore; socket.onmessage = ignore;
+      try { socket.close(); } catch (error) {}
+    };
+    proto._connect = function () {
+      retire(this._ws);
+      var result = connect.apply(this, arguments), self = this, socket = this._ws;
+      if (socket) ['onopen', 'onclose', 'onerror', 'onmessage'].forEach(function (key) {
+        var handler = socket[key];
+        if (typeof handler === 'function') socket[key] = function (event) { if (self._ws === socket) return handler.call(this, event); };
+      });
+      return result;
+    };
+    proto.tryConnecnt = function () {
+      var old = this._ws, result = retry.apply(this, arguments);
+      retire(old);
+      return result;
+    };
+  }
+  // 新津偷出的鬼大家都看得见（DEC-20261115-鬼大家看得见）：原版别家的鬼牌区（id 100）不翻面画牌背，这里只给别家翻成牌面，自己的照旧灰色。
+  function xinjinGhostsFaceUp() {
+    var Player = cc.js.getClassByName('dss_playerController');
+    if (!Player || Player.prototype._standaloneGhostsFaceUp || typeof Player.prototype._addOpreateCard !== 'function') return;
+    Player.prototype._standaloneGhostsFaceUp = true;
+    var addOperateCard = Player.prototype._addOpreateCard;
+    Player.prototype._addOpreateCard = function (group) {
+      var table = cc.mm.gameserver && typeof cc.mm.gameserver.getTable === 'function' ? cc.mm.gameserver.getTable() : null;
+      if (group && group.id === 100 && !group.isFan && this._model && !this._model.isSelf() && table && Number(table.areaType) === AREA_XINJIN) {
+        group = Object.assign({}, group, { isFan: true });
+      }
+      return addOperateCard.call(this, group);
+    };
+  }
   function followServerPlays() {
     var Select = cc.js.getClassByName('dss_selectController');
     if (!Select || Select.prototype._standaloneServerPlays) return;
@@ -2226,6 +2271,7 @@
       wireDecisionId = null;
     },
     receiveWireMessage: function (extension) {
+      oneSocket();
       // Acknowledgements can arrive before animation delivery, but never advance its cursor.
       if (extension && extension.ack && wirePending && extension.ack.commandId === wirePending.request.commandId) wirePending = null;
     },
@@ -2485,6 +2531,7 @@
       // 原版邀请键（复制分享文字）藏起来；好友、邀请第三轮已下线。
       patchTableEmotes(controller);
       followServerPlays();
+      xinjinGhostsFaceUp();
       ownBeansOnly(controller);
       xinjinRuleText();
       sichuanName();
