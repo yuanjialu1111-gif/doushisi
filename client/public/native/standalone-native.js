@@ -1908,14 +1908,14 @@
   var XINJIN_FAN_TEXT = '天胡、地胡、报叫、金二十、暗四对、全红、全黑、红五十、黑五十、金钩钓各3番，龙对每个再加3番；鬼每张1番，碰、偷每组1番，杠、巴每组2番';
   function xinjinRule(text, room) {
     var pay = /^场次规则: (房主、|AA、)/.exec(text), base = /、([^、]+分)$/.exec(text);
-    // 房费每局由大赢家付（DEC-20261112-大赢家付房费），不再写 AA / 房主。
+    // 房费由大赢家付（DEC-20261112-大赢家付房费；DEC-20261122 起一场打完收一次），不再写 AA / 房主；流局查叫（DEC-20261122-流局查叫）。
     return '场次规则: 大赢家付房费、' + (Number(room.wangNum) || 3) + '个王、红20' + /* 几人桌都红 20 起胡（DEC-20261112-都红20起胡） */
-      '起胡、' + xinjinFanWords(room) + '、点炮包赔、自摸自吃' + (base ? '、' + base[1] : '') + '；' + XINJIN_FAN_TEXT;
+      '起胡、' + xinjinFanWords(room) + '、点炮包赔、自摸自吃、流局查叫' + (base ? '、' + base[1] : '') + '；' + XINJIN_FAN_TEXT;
   }
-  // 翻法、封顶每张桌自己选（DEC-20261108-翻法封顶每桌选）：chengFan 1 跟斗翻 / 0 梯坎翻，maxFan 99 不封顶 / 3、4、5 番封顶。
+  // 翻法、封顶每张桌自己选（DEC-20261108-翻法封顶每桌选）：chengFan 1 滚滚翻 / 0 梯梯翻（DEC-20261122-梯梯翻默认改名），maxFan 99 不封顶 / 3、4、5 番封顶。
   function xinjinFanWords(room) {
     var cap = Number(room && room.maxFan);
-    return (room && Number(room.chengFan) === 0 ? '梯坎翻' : '跟斗翻') + '、' + ([3, 4, 5].indexOf(cap) >= 0 ? cap + '番封顶' : '不封顶');
+    return (room && Number(room.chengFan) === 0 ? '梯梯翻' : '滚滚翻') + '、' + ([3, 4, 5].indexOf(cap) >= 0 ? cap + '番封顶' : '不封顶');
   }
   function xinjinRuleText() {
     ['CommonPlayUIController', 'dss_gameController'].forEach(function (name) {

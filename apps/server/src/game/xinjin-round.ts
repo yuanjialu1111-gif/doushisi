@@ -26,7 +26,9 @@ export type XinjinAction = (Move | { type: 'respond'; choiceId: string | null })
 interface Outcome { reason: 'hu' | 'draw'; winners: { userId: string; win: Win }[];
   payments: ReturnType<typeof roundTransfers>; nextRoundContext: RoundContext;
   /** 胡的那张和来源（小结算标胡牌、分点炮还是自摸），发布前的老局没有。 */
-  sourceCardId?: string | null; sourceKind?: Source['kind'] | null; sourceUserId?: string | null }
+  sourceCardId?: string | null; sourceKind?: Source['kind'] | null; sourceUserId?: string | null;
+  /** 流局查叫时有叫的人和他能胡的最大番（DEC-20261122-流局查叫）；没人有叫、胡了的局、发布前的老局没有。 */
+  called?: { userId: string; fan: number }[] }
 export interface XinjinRound {
   version: typeof XINJIN_INDEPENDENT_VERSION; number: number; rules: Record<string, unknown>;
   players: Player[]; cards: CardState; dealerId: string; dealerRun: number; activeId: string;
@@ -110,9 +112,9 @@ function waitDetails(state: XinjinRound, id: string, discardId: string | null, b
         sourceSeat: player(state, nextId).seat, incomingCardId: cardId, discardCount: Number(state.rules.__discards ?? 0),
         baoJiao: (player(state, id).declaredWaits ?? null) !== null },
       { ...state.rules, __baoJiao: false });
-    // exempt：全黑、黑五十、暗四对，不看红点门槛的胡。
+    // exempt：全黑、黑五十、暗四对、大吊车，不看红点门槛的胡。
     if (result.status === 'winning') waits.push({ code: entry.code, fan: result.cappedFan, left: entry.count - held,
-      exempt: result.structure === 'four-pairs' || result.items.some(item => item.pattern === 'quanHei' || item.pattern === 'hei50') });
+      exempt: result.structure === 'four-pairs' || result.items.some(item => ['quanHei', 'hei50', 'jinGouDiao'].includes(item.pattern)) });
   }
   return waits.length ? waits : null;
 }
@@ -175,10 +177,30 @@ function paymentsFor(state: XinjinRound, winners: Outcome['winners']) {
   });
   return roundTransfers(transfers, members);
 }
+/**
+ * v2 流局查叫（DEC-20261122-流局查叫）：牌翻完没人胡，有叫（再来一张就能胡，门槛、颜色照胡牌算）的人，
+ * 没叫的人每人付他一份，份数按他能胡的最大番（查大叫）；都有叫或都没叫就不赔。
+ */
+function chaJiao(state: XinjinRound): NonNullable<Outcome['called']> {
+  if (!isXinjinV2(state.rules)) return [];
+  return state.players.flatMap(item => {
+    const waits = waitDetails(state, item.userId, null);
+    return waits ? [{ userId: item.userId, fan: Math.max(...waits.map(wait => wait.fan)) }] : [];
+  });
+}
+function chaJiaoPayments(state: XinjinRound, called: NonNullable<Outcome['called']>) {
+  const members = state.players.map(item => item.userId);
+  const transfers = called.flatMap((payee, payeeIndex) => members.filter(id => !called.some(item => item.userId === id))
+    .map((payerId, payIndex) => ({ id: `xinjin-chajiao:${payeeIndex}:${payIndex}`, payerId, payeeId: payee.userId,
+      ...baseTimesRatio(state.rules.baseBeans as string, xinjinScoreUnits(payee.fan, state.rules)) })));
+  return roundTransfers(transfers, members);
+}
 function finish(state: XinjinRound, reason: Outcome['reason'], winners: Outcome['winners'], events: XinjinEvent[]) {
-  const payments = winners.length ? paymentsFor(state, winners) : roundTransfers([], state.players.map(item => item.userId));
+  const called = reason === 'draw' ? chaJiao(state) : [];
+  const payments = winners.length ? paymentsFor(state, winners) : called.length ? chaJiaoPayments(state, called)
+    : roundTransfers([], state.players.map(item => item.userId));
   const dealerId = reason === 'hu' ? winners[0]!.userId : state.dealerId;
-  state.outcome = { reason, winners, payments, nextRoundContext: continuation(state, dealerId),
+  state.outcome = { reason, winners, payments, ...(called.length ? { called } : {}), nextRoundContext: continuation(state, dealerId),
     sourceCardId: reason === 'hu' ? state.source?.cardId ?? null : null, sourceKind: reason === 'hu' ? state.source?.kind ?? null : null,
     sourceUserId: reason === 'hu' ? state.source?.userId ?? null : null };
   stage(state, 'finished', state.activeId);
@@ -254,6 +276,13 @@ function offers(state: XinjinRound, source: Source): ClaimOffer[] {
     if (source.kind === 'discard' && id === source.userId) continue;
     if (winning(state, id, source, true)) add(id, { type: 'hu' }, 100);
     if ((player(state, id).declaredWaits ?? null) !== null) continue;
+    // v2 自己翻出第四张，已经偷出、碰出的那三张能补上去杠（巴）；别人打出、翻出的不行（DEC-20261122-翻到第四张能杠）。
+    if (isXinjinV2(state.rules) && source.kind === 'flip' && id === source.userId) {
+      for (const [meldIndex, meld] of player(state, id).melds.entries()) {
+        if ((meld.kind === 'peng' || meld.kind === 'tou') && ordinaryRank(physical(state, meld.cardIds[0]!).code) === ordinaryRank(incoming.code))
+          add(id, { type: 'ba', cardId: incoming.id, meldIndex }, 30);
+      }
+    }
     if (player(state, id).melds.length >= 3) continue;
     for (const meld of ordinaryMeldCandidates([...cards(state, handZone(id)).filter(card => !isSpecial(card.code)), incoming], ['chi', 'peng', 'gang'])) {
       if (!meld.cardIds.includes(incoming.id)) continue;
@@ -298,7 +327,7 @@ function performMeld(state: XinjinRound, id: string, action: Move, external: boo
     changed = action.meldIndex;
     const meld = current.melds[action.meldIndex]!;
     meld.kind = 'ba'; meld.cardIds.push(action.cardId);
-    move(state, handZone(id), meldZone(id), [action.cardId]);
+    move(state, action.cardId === incomingId ? 'table' : handZone(id), meldZone(id), [action.cardId]);
   } else {
     requireCondition(['chi', 'peng', 'tou', 'gang'].includes(action.type) && 'cardIds' in action,
       'INVALID_ACTION', 'Expected a server-offered meld.', 409);
@@ -638,7 +667,11 @@ export function xinjinPoints(state: XinjinRound, id: string) {
 /** 小结算每家的番型和红黑点；没胡的人也算出红黑点给大家看。 */
 export function xinjinSettlementBrand(state: XinjinRound, id: string) {
   const winner = state.outcome?.winners.find(item => item.userId === id);
-  if (!winner) { const points = xinjinPoints(state, id); return { cardType: [], fanNum: 0, pointNum: points.red, blackPoint: points.black }; }
+  if (!winner) {
+    // 流局查叫有叫的人，小结算写他能胡的最大番。
+    const points = xinjinPoints(state, id), called = state.outcome?.called?.find(item => item.userId === id);
+    return { cardType: [], fanNum: called?.fan ?? 0, pointNum: points.red, blackPoint: points.black };
+  }
   return { cardType: winner.win.items.flatMap(item => CARD_TYPES[item.pattern] ? [CARD_TYPES[item.pattern]!] : []),
     fanNum: winner.win.cappedFan, pointNum: winner.win.redPoints, blackPoint: winner.win.blackPoints };
 }

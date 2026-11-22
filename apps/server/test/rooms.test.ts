@@ -7,7 +7,7 @@ import { EngineRegistry, type EnginePlayer, type RuleEngine, type RoundInput } f
 import { appendOperation, LedgerService } from '../src/ledger.js';
 import { Decimal } from '../src/money.js';
 import { PolicyService } from '../src/policies.js';
-import { RoomService, roundFee } from '../src/rooms.js';
+import { RoomService, matchFee } from '../src/rooms.js';
 import { getFixtureOptions as getDefaultOptions } from './fixture-options.js';
 
 const code = (expected: string) => (error: unknown) => {
@@ -68,38 +68,41 @@ test('room fees, authoritative settlement and recovery invariants against PGlite
       return (await db.query('SELECT count(*)::integer AS count FROM ledger_operations WHERE room_id=$1 AND kind=$2', [roomId, kind])).rows[0]!.count;
     }
 
-    await t.test('房费每局结算时由大赢家付：赢够 20 倍底分扣 4 倍底分，不够不扣，开局不扣（DEC-20261112-大赢家付房费）；S3-AC4 同桌打完不自动加好友', async () => {
+    await t.test('房费一场打完收一次：整场赢得最多的人付 4 倍底分，不看赢多少，开局和中间每局都不扣（DEC-20261122-一场收一次房费）；S3-AC4 同桌打完不自动加好友', async () => {
       const { players, room } = await pair();
       assert.equal(await ledger.balance(players[0]!.id), '10');
       for (let round = 1; round <= 4; round++) {
         const playing = await start(players, room.id);
         assert.equal(playing.currentRound, round);
         assert.equal(playing.state, 'playing');
-        // 开局不扣：底分 0.1 每局赢 0.1，不够 2（20 倍底分），整场都不扣房费。
+        // 开局、中间每局都不扣：底分 0.1 每局赢 0.1。
         assert.equal(await operationCount(room.id, 'room_fee'), 0);
         const result = await rooms.action(players[0]!, room.id, `aa-settlement-${round}`, { type: 'settle', delta: '0.1' }, playing.stateVersion!, playing.roundId!);
         assert.equal(result.state, round === 4 ? 'closed' : 'between_rounds');
       }
-      assert.equal(await ledger.balance(players[0]!.id), '10.4');
+      // 整场赢 0.4（不到 20 倍底分也收），付 0.4（4 倍底分）；输赢分数不含房费。
+      assert.equal(await ledger.balance(players[0]!.id), '10');
       assert.equal(await ledger.balance(players[1]!.id), '9.6');
       assert.equal(await operationCount(room.id, 'round_settlement'), 4);
-      assert.equal(await operationCount(room.id, 'room_fee'), 0);
+      assert.equal(await operationCount(room.id, 'room_fee'), 1);
+      const fees = await db.query("SELECT e.user_id,e.amount::text,o.request_key FROM ledger_entries e JOIN ledger_operations o ON e.operation_id=o.id WHERE o.room_id=$1 AND o.kind='room_fee'", [room.id]);
+      assert.deepEqual(fees.rows.map(row => [row.user_id, new Decimal(row.amount).toFixed()]), [[players[0]!.id, '-0.4']]);
+      const lastRound = (await db.query('SELECT id FROM rounds WHERE room_id=$1 AND number=4', [room.id])).rows[0]!.id;
+      assert.equal(fees.rows[0]!.request_key, `room-fee:${lastRound}`, '记在最后一局下面，结算窗写「房费 -N」');
       const scores = (await rooms.view(room.id, players[0]!.id)).members;
       assert.equal(new Decimal(scores[0]!.score).toFixed(), '0.4');
       assert.equal(new Decimal(scores[1]!.score).toFixed(), '-0.4');
       const friends = await db.query('SELECT user_id,friend_id FROM friends WHERE user_id = $1 OR user_id = $2', [players[0]!.id, players[1]!.id]);
       assert.equal(friends.rows.length, 0, 'S3-AC4 同桌打完不自动加好友');
       assert.equal(await rooms.current(players[0]!.id), null);
-      // 赢正好 2（20 倍底分）扣 0.4（4 倍底分），只扣赢家，输赢分数不含房费；房主付、AA 都一样。
+      // 一局赢 2 也不在这局收，房主付、AA 都一样。
       for (const feeMode of [2, 1]) {
         const big = await pair(['10', '10'], feeMode);
         const playing = await start(big.players, big.room.id);
         await rooms.action(big.players[1]!, big.room.id, `big-win-${feeMode}`, { type: 'settle', delta: '2' }, playing.stateVersion!, playing.roundId!);
-        assert.equal(await ledger.balance(big.players[0]!.id), '11.6');
+        assert.equal(await ledger.balance(big.players[0]!.id), '12');
         assert.equal(await ledger.balance(big.players[1]!.id), '8');
-        const fees = await db.query("SELECT e.user_id,e.amount::text FROM ledger_entries e JOIN ledger_operations o ON e.operation_id=o.id WHERE o.room_id=$1 AND o.kind='room_fee'", [big.room.id]);
-        assert.deepEqual(fees.rows.map(row => [row.user_id, new Decimal(row.amount).toFixed()]), [[big.players[0]!.id, '-0.4']]);
-        assert.equal(new Decimal((await rooms.view(big.room.id, big.players[0]!.id)).members[0]!.score).toFixed(), '2');
+        assert.equal(await operationCount(big.room.id, 'room_fee'), 0);
       }
     });
 
@@ -113,19 +116,18 @@ test('room fees, authoritative settlement and recovery invariants against PGlite
       assert.equal(await operationCount(legacy.room.id, 'room_fee'), 1);
     });
 
-    await t.test('房费按底分算、并列大赢家平摊（DEC-20261112-大赢家付房费）', () => {
+    await t.test('房费按底分算、不看赢多少、并列大赢家平摊、整场没人赢不收（DEC-20261122-一场收一次房费）', () => {
       const won = (amounts: string[]) => amounts.map((amount, index) => ({ userId: `u${index}`, amount }));
-      const fee = (base: string, amounts: string[]) => roundFee(base, won(amounts)).map(item => [item.userId, new Decimal(item.amount).toFixed()]);
+      const fee = (base: string, amounts: string[]) => matchFee(base, won(amounts)).map(item => [item.userId, new Decimal(item.amount).toFixed()]);
       assert.deepEqual(fee('1', ['20', '-10', '-10']), [['u0', '-4']]);
-      assert.deepEqual(fee('1', ['19.99', '-10', '-9.99']), []);
+      assert.deepEqual(fee('1', ['0.5', '-0.25', '-0.25']), [['u0', '-4']]);
       assert.deepEqual(fee('2', ['40', '-40']), [['u0', '-8']]);
-      assert.deepEqual(fee('2', ['39', '-39']), []);
       assert.deepEqual(fee('5', ['-50', '150', '-100']), [['u1', '-20']]);
-      assert.deepEqual(fee('5', ['99', '-99']), []);
       assert.deepEqual(fee('3', ['60', '-60']), [['u0', '-12']]);
       assert.deepEqual(fee('1', ['30', '30', '-60']), [['u0', '-2'], ['u1', '-2']]);
       assert.deepEqual(fee('1', ['20', '20', '20', '-60']), [['u0', '-1.34'], ['u1', '-1.33'], ['u2', '-1.33']]);
       assert.deepEqual(fee('1', ['0', '0']), []);
+      assert.deepEqual(fee('1', ['0', '0', '0']), []);
     });
 
     await t.test('开局要每人豆子大于 0；开不了时房间、账、发牌策略记录一起回滚', async () => {

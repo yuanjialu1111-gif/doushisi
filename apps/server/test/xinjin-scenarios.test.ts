@@ -40,7 +40,8 @@ function start(key: string, window = false): State {
 }
 function open(key: string): State {
   const scenario = XINJIN_SCENARIOS.find(item => item.key === key)!;
-  const rules = { ...getDefaultOptions('4:0'), playerNum: 4, wangNum: 3, baseBeans: '1', ...XINJIN_V2_OPTIONS };
+  // 份数断言按滚滚翻写（chengFan 1）；场景提示两种都写（DEC-20261122-梯梯翻默认）。
+  const rules = { ...getDefaultOptions('4:0'), playerNum: 4, wangNum: 3, baseBeans: '1', ...XINJIN_V2_OPTIONS, chengFan: 1 };
   const input: RoundInput = { players: users.map((userId, index) => ({ userId, seat: index + 1 })), ownerUserId: 'a', number: 1,
     rules: { ...rules, xinjin: freezeXinjinOptions(rules) }, policy: { selectedUserId: null, triggered: false, probability: '0', version: null },
     testDeal: { dealerUserId: 'a', hands: scenario.hands, draws: scenario.draws } };
@@ -53,8 +54,8 @@ const legal = (state: State, id: string) => engine.interactions!.legalActions(st
 function kind(state: State, action: XinjinAction) {
   if (action.type !== 'respond') return { type: action.type, ids: 'cardIds' in action ? action.cardIds : 'cardId' in action ? [action.cardId] : [] };
   if (action.choiceId === null) return { type: 'pass', ids: [] };
-  const offer = state.claims!.offers.find(item => item.id === action.choiceId)!.action as { type: string; cardIds?: string[] };
-  return { type: offer.type, ids: offer.cardIds ?? [] };
+  const offer = state.claims!.offers.find(item => item.id === action.choiceId)!.action as { type: string; cardIds?: string[]; cardId?: string };
+  return { type: offer.type, ids: offer.cardIds ?? (offer.cardId ? [offer.cardId] : []) };
 }
 function options(state: State, id: string, type: string) {
   return legal(state, id).filter(action => kind(state, action).type === type).map(action => ({ action, faces: kind(state, action).ids.map(cardId => code(state, cardId)) }));
@@ -252,6 +253,21 @@ test('操作：碰、偷、杠、巴', () => {
   state = step(step(open('ba'), 'a', 'tou', [105, 205, 305]), 'a', 'ba', [405]);
   assert.equal(state.players[0]!.melds[0]!.kind, 'ba');
 });
+test('操作：自己翻到第四张，弹杠补到偷出的三张上（DEC-20261122-翻到第四张能杠）', () => {
+  let state = noBao(noTou(step(open('fanGang'), 'a', 'tou', [105, 205, 305])));
+  assert.deepEqual(zone(state, 'hand:a').sort(), [101, 102, 103, 104, 106, 412]);
+  state = pass(step(state, 'a', 'discard', [412]));
+  // 2、3、4 号翻出的 7 有人能吃、碰就点过，没人要的自动进出牌区。
+  for (let guard = 0; guard < 5 && !(state.source?.userId === 'a' && state.source.kind === 'flip'); guard++) state = pass(state);
+  assert.deepEqual([...zone(state, 'discards')].sort(), [207, 307, 407, 412]);
+  assert.equal(state.source!.userId, 'a');
+  assert.equal(code(state, state.source!.cardId!), 405);
+  state = claim(state, 'a', 'ba', [405]);
+  assert.equal(state.players[0]!.melds[0]!.kind, 'ba');
+  assert.deepEqual(state.players[0]!.melds[0]!.cardIds.map(id => code(state, id)).sort(), [105, 205, 305, 405]);
+  assert.equal(state.phase, 'discard');
+  assert.equal(state.activeId, 'a');
+});
 test('操作：摸鬼补牌', () => {
   // 2号摸到鬼进手里，弹「偷」；点了才亮出补牌（DEC-20261108-起手依次偷）。
   const drawn = pass(step(start('gui'), 'a', 'discard', [413]));
@@ -317,6 +333,10 @@ test('操作：四家托管打到流局', () => {
   }
   assert.equal(state.outcome?.reason, 'draw');
   assert.equal(state.outcome?.nextRoundContext.nextDealerId, 'a');
+  // 流局查叫：有叫的只收不付，没叫的只付不收（DEC-20261122-流局查叫）。
+  const called = new Set((state.outcome?.called ?? []).map(item => item.userId));
+  for (const posting of state.outcome!.payments.postings)
+    assert.ok(called.has(posting.userId) ? Number(posting.amount) >= 0 : Number(posting.amount) <= 0, JSON.stringify(state.outcome));
 });
 test('开局有鬼不自动亮：轮到的人收到「偷 / 过」，点偷后四家都看到亮鬼；自己的手牌不按原版理好的顺序发，发牌动画收尾会重画（DEC-20261108-起手依次偷）', () => {
   const state = open('tianGui');

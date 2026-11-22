@@ -123,7 +123,7 @@ test('R2/R1/R5: templates keep standing empty system tables, the lobby lists onl
   assert.equal(listing.tables.filter((table: any) => table.system && table.seats.length === 0).length, 2);
 });
 
-test('第三轮 R5：一场打完同桌号开下一场，留座 15 秒，点继续认领座位、到时没点空出来；房费每局大赢家付，赢不够 20 倍底分不扣', async t => {
+test('第三轮 R5：一场打完同桌号开下一场，留座 15 秒，点继续认领座位、到时没点空出来；房费一场打完由整场大赢家付一次', async t => {
   const ctx = await setup(); t.after(ctx.close);
   await ctx.lobby.createTemplate(ctx.beans, template({ standingEmpty: 1 }));
   await ctx.lobby.maintain();
@@ -138,9 +138,9 @@ test('第三轮 R5：一场打完同桌号开下一场，留座 15 秒，点继�
     await ctx.rooms.action(a.actor, joined.id, `lobby-settle-${round}`, { type: 'settle' }, started.stateVersion!, started.roundId!);
   }
   assert.equal((await ctx.db.query('SELECT state FROM rooms WHERE id=$1', [joined.id])).rows[0]!.state, 'closed');
-  // 房费每局由大赢家付，赢够 20 倍底分才扣；夹具每局只赢 1 豆，整场不扣、开局也不扣（DEC-20261112-大赢家付房费）。
+  // 房费一场打完收一次，整场大赢家付 4 倍底分，不看赢多少；夹具每局赢 1 豆，整场赢 4 豆也扣 4 豆，开局不扣（DEC-20261122-一场收一次房费）。
   const feesOf = async (roomId: string) => (await ctx.db.query("SELECT e.amount::text FROM ledger_entries e JOIN ledger_operations o ON o.id=e.operation_id WHERE o.kind='room_fee' AND o.room_id=$1", [roomId])).rows.map(fee => fee.amount).sort();
-  assert.deepEqual(await feesOf(joined.id), []);
+  assert.deepEqual(await feesOf(joined.id), ['-4']);
 
   // 下一场：同桌号、第 2 场，两人的座位都留着，还算不上「在桌上」。
   const next = (await ctx.db.query("SELECT id,match_seq,previous_room_id FROM rooms WHERE code=$1 AND state <> 'closed'", [code])).rows[0]!;
@@ -356,8 +356,8 @@ test('admin templates: Chinese validation messages, not-found code, role check, 
   // 后台表单只给人数、局数、王数三个中文单选，房费和 v2 固定玩法不给改（DEC-20261102-模板中文表单）。
   assert.deepEqual(list.variants[0].choices.map((choice: any) => [choice.label, choice.values.map((item: any) => item.label)]), [
     ['局数', ['4 局', '8 局', '12 局']], ['人数', ['2 人', '3 人', '4 人']], ['王数', ['3 个王', '5 个王', '6 个王', '9 个王']],
-    ['翻法', ['跟斗翻', '梯坎翻']], ['封顶', ['不封顶', '3 番封顶', '4 番封顶', '5 番封顶']]]);
-  assert.match(list.variants[0].fixedRules, /点炮包赔.*公开桌房费 AA/);
+    ['翻法', ['梯梯翻', '滚滚翻']], ['封顶', ['不封顶', '3 番封顶', '4 番封顶', '5 番封顶']]]);
+  assert.match(list.variants[0].fixedRules, /点炮包赔.*流局查叫.*房费一场打完由整场大赢家付 4 倍底分/);
   assert.doesNotMatch(list.variants[0].fixedRules, /跟斗翻|不封顶/);
   const updated = await ctx.app.inject({ method: 'PUT', url: `/api/admin/lobby-templates/${saved.id}`, headers: ctx.beansHeaders,
     payload: template({ options: { baseBeans: '2', playerNum: 2, gameNum: 4 } }) });
@@ -431,7 +431,7 @@ test('本机测试台：指定牌局只在打开时有；按场景发牌、请�
   const players = [];
   for (const name of ['a', 'b', 'c', 'd']) players.push(await ctx.player(`lobby_dev_${name}`, '50'));
   const listed = (await ctx.app.inject({ method: 'GET', url: '/api/dev/scenarios', headers: players[0]!.headers })).json();
-  assert.equal(listed.length, 34);
+  assert.equal(listed.length, 35);
   const code = (await tablesOf(ctx, players[0]!.headers)).tables[0].code;
   let room;
   for (const player of players) room = await ctx.rooms.join(player.actor, code);
@@ -496,7 +496,7 @@ test('第三轮规则 v2：发布前开的新津空桌（v1）被收掉，按 v2
   assert.ok(latest.rows.every(room => room.zi === '1' && room.id !== after[0].id));
 });
 
-test('翻法、封顶每张桌自己选：模板选了梯坎翻 4 番封顶，开出的桌照这个算、大厅显示王数和翻法；改了换桌；不在可选里报错（DEC-20261108-翻法封顶每桌选）', async t => {
+test('翻法、封顶每张桌自己选：模板选了滚滚翻 4 番封顶，开出的桌照这个算、大厅显示王数和翻法；改了换桌；不在可选里报错（DEC-20261108-翻法封顶每桌选）', async t => {
   const ctx = await setup(); t.after(ctx.close);
   const post = (payload: unknown) => ctx.app.inject({ method: 'POST', url: '/api/admin/lobby-templates', headers: ctx.beansHeaders, payload });
   for (const bad of [{ maxFan: 6 }, { maxFan: 99, chengFan: 2 }]) {
@@ -504,22 +504,48 @@ test('翻法、封顶每张桌自己选：模板选了梯坎翻 4 番封顶，�
     assert.equal(refused.statusCode, 400, refused.body);
     assert.equal(refused.json().error.code, 'INVALID_TEMPLATE');
   }
-  const saved = await post(template({ options: { baseBeans: '1', playerNum: 2, gameNum: 4, wangNum: 5, chengFan: 0, maxFan: 4 } }));
+  const saved = await post(template({ options: { baseBeans: '1', playerNum: 2, gameNum: 4, wangNum: 5, chengFan: 1, maxFan: 4 } }));
   assert.equal(saved.statusCode, 200, saved.body);
   await ctx.lobby.maintain();
   const rules = async () => (await ctx.db.query("SELECT id,(rules->>'chengFan')::int AS flip,(rules->>'maxFan')::int AS cap FROM rooms WHERE state='waiting' ORDER BY created_at")).rows;
   const first = await rules();
-  assert.deepEqual(first.map(room => [room.flip, room.cap]), [[0, 4], [0, 4]]);
+  assert.deepEqual(first.map(room => [room.flip, room.cap]), [[1, 4], [1, 4]]);
   const player = await ctx.player('lobby_fan_text', '10');
   const listed = (await tablesOf(ctx, player.headers)).tables;
-  assert.deepEqual(listed.map((table: any) => [table.wangNum, table.fanText]), [[5, '梯坎翻、4 番封顶'], [5, '梯坎翻、4 番封顶']]);
-  // 改回默认（不带这两项）：空桌换成跟斗翻、不封顶。
+  assert.deepEqual(listed.map((table: any) => [table.wangNum, table.fanText]), [[5, '滚滚翻、4 番封顶'], [5, '滚滚翻、4 番封顶']]);
+  // 改回默认（不带这两项）：空桌换成梯梯翻、不封顶（DEC-20261122-梯梯翻默认）。
   await ctx.lobby.updateTemplate(ctx.beans, saved.json().id, template({ options: { baseBeans: '1', playerNum: 2, gameNum: 4, wangNum: 5 } }));
   await ctx.lobby.maintain();
   const second = await rules();
-  assert.deepEqual(second.map(room => [room.flip, room.cap]), [[1, 99], [1, 99]]);
+  assert.deepEqual(second.map(room => [room.flip, room.cap]), [[0, 99], [0, 99]]);
   assert.ok(!second.some(room => first.some(old => old.id === room.id)));
   // 没改的桌下一轮不再换。
   await ctx.lobby.maintain();
   assert.deepEqual((await rules()).map(room => room.id), second.map(room => room.id));
+});
+
+test('大厅桌局间 30 分钟没人继续就自动散，豆子不动、不收房费；没到 30 分钟不动（DEC-20261122-局间没人继续自动散）', async t => {
+  const ctx = await setup(); t.after(ctx.close);
+  await ctx.lobby.createTemplate(ctx.beans, template({ standingEmpty: 1 }));
+  await ctx.lobby.maintain();
+  const [a, b] = [await ctx.player('lobby_idle_a', '50'), await ctx.player('lobby_idle_b', '50')];
+  const code = (await tablesOf(ctx, a.headers)).tables[0].code;
+  const joined = await ctx.rooms.join(a.actor, code);
+  await ctx.rooms.join(b.actor, code);
+  await ctx.rooms.ready(a.actor, joined.id, true);
+  const started = await ctx.rooms.ready(b.actor, joined.id, true);
+  await ctx.rooms.action(a.actor, joined.id, 'lobby-idle-settle', { type: 'settle' }, started.stateVersion!, started.roundId!);
+  const state = async () => (await ctx.db.query('SELECT state FROM rooms WHERE id=$1', [joined.id])).rows[0]!.state;
+  assert.equal(await state(), 'between_rounds');
+  await ctx.db.query("UPDATE rounds SET settled_at=now()-interval '29 minutes' WHERE room_id=$1", [joined.id]);
+  await ctx.lobby.maintain();
+  assert.equal(await state(), 'between_rounds');
+  const balances = [await ctx.ledger.balance(a.actor.id), await ctx.ledger.balance(b.actor.id)];
+  await ctx.db.query("UPDATE rounds SET settled_at=now()-interval '31 minutes' WHERE room_id=$1", [joined.id]);
+  await ctx.lobby.maintain();
+  assert.equal(await state(), 'closed');
+  assert.deepEqual([await ctx.ledger.balance(a.actor.id), await ctx.ledger.balance(b.actor.id)], balances);
+  assert.equal((await ctx.db.query("SELECT COUNT(*)::int AS count FROM ledger_operations WHERE room_id=$1 AND kind='room_fee'", [joined.id])).rows[0]!.count, 0);
+  assert.equal(await ctx.rooms.current(a.actor.id), null);
+  assert.equal((await ctx.db.query("SELECT COUNT(*)::int AS count FROM audit_events WHERE kind='lobby_room_idle_closed' AND details->>'roomId'=$1", [joined.id])).rows[0]!.count, 1);
 });

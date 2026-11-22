@@ -44,8 +44,12 @@ const variantName = (key: string) => getVariant(key)?.name ?? key;
 
 const CHOICE_UNITS: Record<string, string> = { playerNum: ' 人', gameNum: ' 局', wangNum: ' 个王' };
 /** 四川斗十四 v2 固定的玩法，后台模板只读显示（和牌桌「场次规则」一致）。 */
-const XINJIN_FIXED_RULES = '红点 20 起胡（几人桌都一样）、点炮包赔、自己翻的牌自己也能吃、能报叫；' +
-  '天胡、地胡、报叫、金二十、暗四对、全红、全黑、红五十、黑五十、大吊车各 3 番，龙对每个再加 3 番；鬼每张 1 番，碰、偷每组 1 番，杠、巴每组 2 番；公开桌房费 AA。';
+const XINJIN_FIXED_RULES = '红点 20 起胡（几人桌都一样；全黑、黑五十、暗四对、大吊车不看红点）、点炮包赔、自己翻的牌自己也能吃、能报叫、流局查叫；' +
+  '天胡、地胡、报叫、金二十、暗四对、全红、全黑、红五十、黑五十、大吊车各 3 番，龙对每个再加 3 番；鬼每张 1 番，碰、偷每组 1 番，杠、巴每组 2 番；' +
+  '房费一场打完由整场大赢家付 4 倍底分。';
+
+/** 大厅桌局间放着没人继续，多少分钟后自动散（DEC-20261122-局间没人继续自动散）。 */
+export const IDLE_BETWEEN_ROUNDS_MINUTES = 30;
 
 export class LobbyService {
   private locations = new Map<string, { lat: number; lon: number; at: number }>();
@@ -71,7 +75,7 @@ export class LobbyService {
       const choices = spec.fields.filter(field => field.control === 'choice' && field.key !== 'useCardType' && !(field.key in fixed))
         .map(field => ({ key: field.key, label: field.label.replace(/[:：]\s*$/, ''), defaultValue: field.defaultValue,
           values: field.allowedValues.map(value => ({ value, label: `${value}${CHOICE_UNITS[field.key] ?? ''}` })) }));
-      // v2 的翻法、封顶每张桌自己选（DEC-20261108-翻法封顶每桌选），默认跟斗翻、不封顶。
+      // v2 的翻法、封顶每张桌自己选（DEC-20261108-翻法封顶每桌选），默认梯梯翻、不封顶（DEC-20261122-梯梯翻默认）。
       if (variant.key === '4:0') choices.push(
         { key: 'chengFan', label: '翻法', defaultValue: XINJIN_V2_OPTIONS.chengFan, values: XINJIN_V2_CHOICES.chengFan.map(item => ({ ...item })) },
         { key: 'maxFan', label: '封顶', defaultValue: XINJIN_V2_OPTIONS.maxFan, values: XINJIN_V2_CHOICES.maxFan.map(item => ({ ...item })) });
@@ -211,6 +215,11 @@ export class LobbyService {
       JOIN lobby_templates t ON t.id=r.lobby_template_id WHERE r.state='waiting' AND r.current_round=0
       AND m.hold_until IS NULL AND m.joined_at <= now() - make_interval(mins => t.idle_clear_minutes)`);
     for (const seat of idle.rows) await this.rooms.clearIdleSeat(seat.room_id, seat.user_id, seat.idle_clear_minutes);
+    // 局间超过 30 分钟没人继续的大厅桌直接散（DEC-20261122-局间没人继续自动散），不然一直挂在大厅「打牌中」。
+    const stuck = await this.db.query(`SELECT r.id FROM rooms r JOIN rounds q ON q.room_id=r.id AND q.number=r.current_round
+      WHERE r.state='between_rounds' AND r.visibility='public' AND q.state='settled'
+      AND q.settled_at <= now() - make_interval(mins => $1)`, [IDLE_BETWEEN_ROUNDS_MINUTES]);
+    for (const room of stuck.rows) await this.rooms.closeIdleBetweenRounds(room.id, IDLE_BETWEEN_ROUNDS_MINUTES);
   }
 
   start(intervalMs = 1000) {

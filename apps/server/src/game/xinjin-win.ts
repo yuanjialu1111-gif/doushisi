@@ -25,7 +25,7 @@ const seat = (value: number | null): value is number => Number.isInteger(value) 
 /** v2 封顶：maxFan 99 不封顶，其余封到那么多番（DEC-20261108-翻法封顶每桌选）。 */
 export const xinjinCappedFan = (fan: number, rules: Readonly<Record<string, unknown>>) =>
   typeof rules.maxFan === 'number' && rules.maxFan !== 99 ? Math.min(fan, rules.maxFan) : fan;
-/** v2 一份：跟斗翻（chengFan 1）1×2^番，梯坎翻（chengFan 0）1+番；先封顶再算。 */
+/** v2 一份：滚滚翻（chengFan 1）1×2^番，梯梯翻（chengFan 0）1+番；先封顶再算。没冻结翻法的老桌按滚滚翻。 */
 export const xinjinScoreUnits = (fan: number, rules: Readonly<Record<string, unknown>>) => {
   const capped = xinjinCappedFan(fan, rules);
   return rules.chengFan === 0 ? 1n + BigInt(capped) : 2n ** BigInt(capped);
@@ -130,7 +130,7 @@ export function evaluateXinjinWin(hand: XinjinHand, context: XinjinWinContext, r
 }
 
 /**
- * v2：门槛几人桌都是红 20（DEC-20261112-都红20起胡，以前 3 人、2 人 25）；只有全黑、黑五十、暗四对不看门槛（全红、天走、接地也要够，DEC-20261102-胡牌门槛）；跟头翻不封顶（DEC-20261102-不封顶）。
+ * v2：门槛几人桌都是红 20（DEC-20261112-都红20起胡，以前 3 人、2 人 25）；只有全黑、黑五十、暗四对、大吊车不看门槛（全红、天走、接地也要够，DEC-20261102-胡牌门槛）；跟头翻不封顶（DEC-20261102-不封顶）。
  * 牌型两种：四组（暗手只按两张凑 14 拆）；暗四对（一组没亮，8 张是四个同点对子，四张同点算一个龙）。两种都成立取番大的。
  */
 function evaluateV2(hand: XinjinHand, context: XinjinWinContext, rules: Readonly<Record<string, unknown>>, ordinary: PhysicalCard[],
@@ -157,7 +157,8 @@ function evaluateV2(hand: XinjinHand, context: XinjinWinContext, rules: Readonly
   const diHu = context.source === 'discard' && context.discardCount === 1;
   // 红点不够时只剩暗四对这种牌型能胡（全黑、黑五十两种都行）。
   // 红五十、黑五十要正好 50，过了照常胡、不算五十（DEC-20261102-五十要正好）；黑 52 不算黑五十，要看门槛。
-  const belowGate = redPoints < xinjinRedGate(rules.playerNum) && !quanHei && blackPoints !== 50;
+  // 大吊车不数红点（DEC-20261122-大吊车不看红点，改 DEC-20261102-大吊车要吊同点里的「要过门槛」）；胡凑 14 的那张不是大吊车，照样数红点。
+  const belowGate = redPoints < xinjinRedGate(rules.playerNum) && !quanHei && blackPoints !== 50 && !daDiao;
   if (belowGate && !fourPairs) return fail('points');
   const alternatives: Extract<XinjinWin, { status: 'winning' }>[] = [];
   for (const structure of ['ordinary', 'four-pairs'] as const) {

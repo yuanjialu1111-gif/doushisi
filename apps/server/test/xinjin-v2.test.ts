@@ -9,11 +9,12 @@ import { MSGEvent } from '@dss/protocol';
 import { assertCardState } from '../src/game/cards.js';
 import { createXinjinCardState, xinjinPackSpecification } from '../src/game/xinjin-pack.js';
 import { applyXinjinAction, assertXinjinRound, createXinjinRound, viewXinjinRound, xinjinLegalActions,
-  xinjinTimedAction, type XinjinAction, type XinjinRound } from '../src/game/xinjin-round.js';
+  xinjinSettlementBrand, xinjinTimedAction, type XinjinAction, type XinjinRound } from '../src/game/xinjin-round.js';
 
 function input(count = 2, overrides: Record<string, unknown> = {}): RoundInput {
+  // 老测试按滚滚翻写（chengFan 1）；默认梯梯翻（DEC-20261122-梯梯翻默认）另有测试。
   const rules = { ...getDefaultOptions('4:0'), playerNum: count, gameNum: 4, wangNum: 3, baseBeans: '100',
-    ...XINJIN_V2_OPTIONS, ...overrides };
+    ...XINJIN_V2_OPTIONS, chengFan: 1, ...overrides };
   return { players: Array.from({ length: count }, (_, index) => ({ userId: String.fromCharCode(97 + index), seat: index + 1 })),
     ownerUserId: 'a', number: 1, rules: { ...rules, xinjin: freezeXinjinOptions(rules) },
     policy: { selectedUserId: null, triggered: false, probability: '0', version: null } };
@@ -78,7 +79,7 @@ function passAll(state: XinjinRound) {
 
 // ---- 新津 v2（DEC-20261031-第三轮规则v2）----
 function v2Rules(playerNum = 4) {
-  return { ...getDefaultOptions('4:0'), wangNum: 3, playerNum, ...XINJIN_V2_OPTIONS,
+  return { ...getDefaultOptions('4:0'), wangNum: 3, playerNum, ...XINJIN_V2_OPTIONS, chengFan: 1,
     xinjin: { rulesVersion: XINJIN_INDEPENDENT_VERSION, scoring: 'v2' } };
 }
 function v2Hand(codes: number[], melds: { kind: 'tou' | 'gang' | 'peng' | 'ba' | 'chi'; codes: number[] }[] = [], bonus: number[] = []): XinjinHand {
@@ -159,8 +160,11 @@ test('v2 番表：报叫、金二十、暗四对、龙对、红黑五十、金�
   assert.deepEqual(pairs(fans(v2Hand([110, 204], melds))), [['peng', 3]]);
   const withChi = evaluateXinjinWin(v2Hand([110, 210], [...melds.slice(0, 2), { kind: 'chi' as const, codes: [109, 305] }]), flipAt(v2Hand([110])), v2Rules());
   assert.equal(withChi.status, 'not-winning', '有吃的组，两张同点凑不成 14，不能胡');
-  // 红点不够照样不能胡大吊车（3 组 + 两张黑 10：红 18）。
-  assert.equal(evaluateXinjinWin(v2Hand([210, 410], melds), flipAt(v2Hand([210])), v2Rules()).status, 'not-winning');
+  // 大吊车不数红点（DEC-20261122-大吊车不看红点）：3 组 + 两张黑 10 红只有 18 也能胡；胡凑 14 的那张不是大吊车，红 18 照样不能胡。
+  const lowRedDiao = v2Hand([210, 410], melds);
+  assert.deepEqual(pairs(fans(lowRedDiao)), [['peng', 3], ['jinGouDiao', 3]]);
+  assert.equal(fans(lowRedDiao).redPoints, 18);
+  assert.equal(evaluateXinjinWin(v2Hand([410, 204], melds), flipAt(v2Hand([410])), v2Rules()).status, 'not-winning');
 });
 
 test('v2 手里的三张没偷出来不算组；只有全黑、黑五十、暗四对不看门槛', () => {
@@ -662,4 +666,71 @@ test('v2 起手报了叫的人摸到鬼照旧自动亮、补牌（报了锁牌�
   assertXinjinRound(after);
   assert.deepEqual(zone(after, 'bonus:b').map(id => code(after, id)), [1001]);
   assert.ok(!zone(after, 'hand:b').some(id => code(after, id) === 1001));
+});
+
+test('v2 偷出的三张，自己翻出第四张弹「杠 / 过」补上去（DEC-20261122-翻到第四张能杠）', () => {
+  // a 起手三张 Q 偷出，补一张 106；打掉 101，b 翻 409 没人要；a 翻出 412，弹巴杠。
+  let state = begun(make([[112, 212, 312, 101, 102, 103, 104, 105], [201, 202, 203, 204, 205, 206, 208]], [106, 409, 412]));
+  state = noBao(noTou(run(state, 'a', 'tou', 112)));
+  assert.equal(state.players[0]!.melds[0]!.kind, 'tou');
+  state = run(state, 'a', 'discard', 101);
+  state = passAll(state);
+  assert.equal(state.phase, 'draw');
+  state = passAll(run(state, 'b', 'draw'));
+  state = run(state, 'a', 'draw');
+  assert.equal(state.phase, 'response');
+  const offerOf = (choice: XinjinAction) => state.claims!.offers.find(offer => offer.id === (choice as { choiceId: string }).choiceId)?.action as { type: string } | undefined;
+  const ba = xinjinLegalActions(state, 'a').find(item => item.type === 'respond' && offerOf(item)?.type === 'ba');
+  assert.ok(ba, '自己翻出第四张 Q 要弹杠');
+  state = passAll(apply(state, 'a', ba));
+  const meld = state.players[0]!.melds[0]!;
+  assert.equal(meld.kind, 'ba');
+  assert.deepEqual(meld.cardIds.map(id => code(state, id)).sort(), [112, 212, 312, 412]);
+  assert.equal(state.phase, 'discard');
+  assert.equal(state.activeId, 'a');
+  assert.equal(zone(state, 'hand:a').length, 6, '杠完补一张，接着出牌');
+});
+
+test('v2 别人翻出的第四张不能补到偷出的三张上，只有自己翻出的才弹杠（DEC-20261122-翻到第四张能杠）', () => {
+  // 同上一条，只是第四张 Q 由 b 翻出来。
+  let state = begun(make([[112, 212, 312, 101, 102, 103, 104, 105], [201, 202, 203, 204, 205, 206, 208]], [106, 412]));
+  state = noBao(noTou(run(state, 'a', 'tou', 112)));
+  assert.equal(state.players[0]!.melds[0]!.kind, 'tou');
+  state = passAll(run(state, 'a', 'discard', 101));
+  state = run(state, 'b', 'draw');
+  assert.equal(code(state, state.source!.cardId!), 412);
+  assert.ok(!state.claims?.offers.some(offer => offer.userId === 'a' && (offer.action as { type: string }).type === 'ba'));
+});
+
+test('v2 流局查叫：没叫的人按有叫那家能胡的最大番赔，都有叫或都没叫不赔（DEC-20261122-流局查叫）', () => {
+  const drained = (hands: number[][], options: Record<string, unknown> = {}) => {
+    let state = run(make(hands, [], options), 'a', 'begin');
+    state = structuredClone(state);
+    const deck = zone(state, 'deck');
+    zone(state, 'discards').push(...deck.splice(0));
+    state = passAll(run(state, 'a', 'discard', 201));
+    assert.equal(state.phase, 'draw');
+    return run(state, 'b', 'draw');
+  };
+  // a 打掉黑 A 后 10+4、9+5、8+6 加单张红 3（红 45），叫红 J，全红 3 番；梯梯翻 1+3=4 份 × 底分 100。b 没叫。
+  const one = drained([[110, 104, 109, 105, 108, 106, 103, 201], [202, 203, 204, 206, 212, 213, 207]], { chengFan: 0 });
+  assert.equal(one.phase, 'finished');
+  assert.equal(one.outcome!.reason, 'draw');
+  assert.deepEqual(one.outcome!.called, [{ userId: 'a', fan: 3 }]);
+  assert.deepEqual(Object.fromEntries(one.outcome!.payments.postings.map(posting => [posting.userId, Number(posting.amount)])), { a: 400, b: -400 });
+  assert.equal(xinjinSettlementBrand(one, 'a').fanNum, 3);
+  assert.equal(xinjinSettlementBrand(one, 'b').fanNum, 0);
+  // 滚滚翻 2^3 = 8 份。
+  const rolled = (() => {
+    let state = run(make([[110, 104, 109, 105, 108, 106, 103, 201], [202, 203, 204, 206, 212, 213, 207]], [], { chengFan: 1 }), 'a', 'begin');
+    state = structuredClone(state);
+    zone(state, 'discards').push(...zone(state, 'deck').splice(0));
+    state = passAll(run(state, 'a', 'discard', 201));
+    return run(state, 'b', 'draw');
+  })();
+  assert.deepEqual(Object.fromEntries(rolled.outcome!.payments.postings.map(posting => [posting.userId, Number(posting.amount)])), { a: 800, b: -800 });
+  // 两家都没叫：都是 0。
+  const none = drained([[110, 104, 109, 101, 108, 102, 103, 201], [202, 203, 204, 206, 212, 213, 207]]);
+  assert.equal(none.outcome!.called, undefined);
+  assert.ok(none.outcome!.payments.postings.every(posting => Number(posting.amount) === 0));
 });

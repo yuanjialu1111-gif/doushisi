@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "builtAt": "2026-11-08T17:40:18.040Z",
+  "builtAt": "2026-11-22T15:24:18.977Z",
   "sources": {
-    "sha256": "705b87c26e804d30fc65f0be8699fd022de10529a371708a4945003adb32da7b",
+    "sha256": "8b3f82ea2aef8aff7564bfdbc8808189a84623b5f1eb31ad3a15a2a3da78fbc2",
     "files": [
       {
         "path": "apps/admin/index.html",
@@ -91,6 +91,10 @@
       {
         "path": "apps/server/migrations/014-continuous-match.sql",
         "sha256": "ba61f38134f5f9799597ad67ba945715b9e69eaeab12a80435c72092ca0b3031"
+      },
+      {
+        "path": "apps/server/migrations/015-round-winner-fee.sql",
+        "sha256": "b72f680d39c438ed939fff793159b0c70d80bff39b04365d45129e9cf767c4df"
       },
       {
         "path": "apps/server/package.json",
@@ -242,7 +246,7 @@
       },
       {
         "path": "apps/server/src/game/round-original.ts",
-        "sha256": "68ca47104b2abde54b13f564eeb876a33d39024ab7ea9da15befb856b0799d9e"
+        "sha256": "4c2aa6c4accc3ff2c15a977ad1fcd09a30f9a5cc2217e50c2f3ea1dc8f65dd44"
       },
       {
         "path": "apps/server/src/game/score-region-engine.ts",
@@ -266,7 +270,7 @@
       },
       {
         "path": "apps/server/src/game/xinjin-engine.ts",
-        "sha256": "7ce22c165614d7ec4d3b0bf426b5a9416119f46ba7b9359d7c6cf400e6c1e72c"
+        "sha256": "f736dc45ddf548bdbf77115725fe84053e89751ed2d1bad8b117e6d0650e9039"
       },
       {
         "path": "apps/server/src/game/xinjin-pack.ts",
@@ -274,15 +278,15 @@
       },
       {
         "path": "apps/server/src/game/xinjin-round.ts",
-        "sha256": "a50e8bd72f6984196ae7f91b2397454df9c7f98b2ff78ea79907bdda0e765651"
+        "sha256": "914facde1752b5fb1b54242c822581666477853a3623142f89a4a7865b82808e"
       },
       {
         "path": "apps/server/src/game/xinjin-scenarios.ts",
-        "sha256": "79651e1445b9a0ffeeb7b0a168a2ff2091734a5b4a9b0ba9584b9e51729834d9"
+        "sha256": "32cb79acf0374e72b302008f3c260b4d516092d92c5576b69362f5b57dc76387"
       },
       {
         "path": "apps/server/src/game/xinjin-win.ts",
-        "sha256": "92413c77f7816602065cab035d2a0e87cf1155e62c24a5b6bf2f96518d0df55e"
+        "sha256": "5096b3abca7a5a05747ce7057f60ddb7eedb15c9463708473b42696f2a5fc73b"
       },
       {
         "path": "apps/server/src/game/yaan-engine.ts",
@@ -306,7 +310,7 @@
       },
       {
         "path": "apps/server/src/lobby.ts",
-        "sha256": "c7368554eff91010327bad8956fcecbadf2b1deb1b745d0e22137ee3489380c3"
+        "sha256": "a27185c5b115a30f16542cd7a0f33e3b25beb33530544166341ec8e6016d0f6c"
       },
       {
         "path": "apps/server/src/local-backups.ts",
@@ -338,7 +342,7 @@
       },
       {
         "path": "apps/server/src/original-wire.ts",
-        "sha256": "ea0d12b62a8b4ce80e450d65719bb3044ff475c86ccdc7e6e0b77124b768d9c2"
+        "sha256": "2d068619298e7fe4ddd3ea18788b69f2d51663d2f618708028061566c9ed31b6"
       },
       {
         "path": "apps/server/src/policies.ts",
@@ -370,7 +374,7 @@
       },
       {
         "path": "apps/server/src/rooms.ts",
-        "sha256": "a256b5393e6a2b93251d35efb17cf7873c268246df07581e7f742e00843f6615"
+        "sha256": "8431a223f853dbc810dbff4a6c10f6361d043cc1c9a158433144ce8b5c00f0ef"
       },
       {
         "path": "apps/server/src/round-context.ts",
@@ -442,7 +446,7 @@
       },
       {
         "path": "packages/rules/src/edition.ts",
-        "sha256": "851075d114abce0a9dfcc560aa5becd738b1bea7db18ea3c2f4fd0f1a62514b6"
+        "sha256": "cda0a621febddcaef8206be1908e3eac97494212348779085e2ed9d0ce90d346"
       },
       {
         "path": "packages/rules/src/index.ts",
@@ -491,7 +495,7 @@
     ]
   },
   "binaries": {
-    "sha256": "d0d44bc5a053b55cf8256b3a3525a0e83ba18a5d48f84d67839340a84ae5f29a",
+    "sha256": "20b9f032130c9580caa4be756935025188b0c7a3ad6fa3c62cf16d2a64e593c7",
     "files": [
       {
         "path": "apps/admin/dist/assets/index-D4A6Jqcv.css",
@@ -651,7 +655,7 @@
       },
       {
         "path": "apps/server/dist/game/round-original.js",
-        "sha256": "fd18b5ccc67fb1b6e0d2f6aadaa24284073e3763c38dd6ec56c9c979c2cbb69b"
+        "sha256": "bd4b060910c886cd824bde5cdcad57e0e16bb11a62c6b86a57f48176cd4ee847"
       },
       {
         "path": "apps/server/dist/game/score-region-engine.js",
@@ -675,7 +679,7 @@
       },
       {
         "path": "apps/server/dist/game/xinjin-engine.js",
-        "sha256": "2ec30795f485e3f804f051bae9b83c10aeee925b45d0161746fea973e3bc42e7"
+        "sha256": "6ecdf2c190fdf367f5a96e611b5bc817516f336143e4ebb6762c5421d71d70aa"
       },
       {
         "path": "apps/server/dist/game/xinjin-pack.js",
@@ -683,15 +687,15 @@
       },
       {
         "path": "apps/server/dist/game/xinjin-round.js",
-        "sha256": "29bed4fe0f731709307fc84073b6b4a75e30fe6b146bb060694bb79f5d60fff0"
+        "sha256": "71b584567161c18112752c01d18a589953177d7261b1ded4ce0f662677945d19"
       },
       {
         "path": "apps/server/dist/game/xinjin-scenarios.js",
-        "sha256": "0f774f3ba789a43e3912a47403c17f3f7fae6dd62b1afe63856b58a29299de04"
+        "sha256": "f27ad7fb5ede980c5fd17a49dc72d6c82282aa9040761b98607f9cedf473169d"
       },
       {
         "path": "apps/server/dist/game/xinjin-win.js",
-        "sha256": "a088a72bcba96958594c16b613c2a75c13b5e277c61a50f33688499b506e44e4"
+        "sha256": "8e0ffbb48708baac446c7d0a26e238ae3d5f93ddaa809166cf92811a9ddf6d3b"
       },
       {
         "path": "apps/server/dist/game/yaan-engine.js",
@@ -715,7 +719,7 @@
       },
       {
         "path": "apps/server/dist/lobby.js",
-        "sha256": "28b0397fe4993f44ce9cdd627615c4c0565ab0b93a98cc6610fe29d946e0a87c"
+        "sha256": "cfa57dc9a21aaa460350088ea311fc147cd2d63afe4f2a03c951fecedf587918"
       },
       {
         "path": "apps/server/dist/local-backups.js",
@@ -747,7 +751,7 @@
       },
       {
         "path": "apps/server/dist/original-wire.js",
-        "sha256": "78aae93f6ca4043101ed17154cbacf1bbe5d2b03c62b9c550fbf7b6de7a30c71"
+        "sha256": "61bdafe5d3f9d6bf89ab9be554f70f8f8083255eabcf1ef48c690a051b3b3b6a"
       },
       {
         "path": "apps/server/dist/policies.js",
@@ -779,7 +783,7 @@
       },
       {
         "path": "apps/server/dist/rooms.js",
-        "sha256": "e9cd98ea373414be78c6639e93e4ea686334e387fcdd354824b40d61c876b454"
+        "sha256": "b9c002151b8f28a9bca80efd37151aa298421e4d582cb102242de305b8129477"
       },
       {
         "path": "apps/server/dist/round-context.js",
@@ -851,11 +855,11 @@
       },
       {
         "path": "packages/rules/dist/edition.d.ts",
-        "sha256": "84397ae9afdaab0de973baa575bac74e8b6c2f996174571c0648dfaab4b85562"
+        "sha256": "4a80ac14d05aa40a808cf253fab04d3f16955eaad183ed0ba0f948b3a1adbad8"
       },
       {
         "path": "packages/rules/dist/edition.js",
-        "sha256": "90c638e0eac6893c93962e10d0cbcd9d0f2470c8df4d6ea8719b08641c1d2527"
+        "sha256": "bb712c81f24e35a776ead852c9c46e7fdea87acd38bf698cddcc17b4dae38ce3"
       },
       {
         "path": "packages/rules/dist/index.d.ts",

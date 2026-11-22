@@ -29,27 +29,28 @@ export interface DissolveState {
   votes: { userId: string; agree: boolean; seat: number }[];
 }
 
-/** 模板或开房带来的翻法、封顶：没带用默认（跟斗翻、不封顶），带了不在可选里就报错。 */
+/** 模板或开房带来的翻法、封顶：没带用默认（梯梯翻、不封顶），带了不在可选里就报错。 */
 export function xinjinChoicePicks(options: Record<string, unknown>) {
   const picks: Record<string, number> = {};
   for (const [key, values] of Object.entries(XINJIN_V2_CHOICES)) {
     if (options[key] === undefined) continue;
     requireCondition(values.some(item => item.value === options[key]), 'INVALID_ROOM_OPTIONS',
-      key === 'chengFan' ? '翻法只能选跟斗翻或梯坎翻。' : '封顶只能选不封顶、3 番、4 番或 5 番。', 400);
+      key === 'chengFan' ? '翻法只能选梯梯翻或滚滚翻。' : '封顶只能选不封顶、3 番、4 番或 5 番。', 400);
     picks[key] = options[key] as number;
   }
   return picks;
 }
 
 /**
- * 每局房费（DEC-20261112-大赢家付房费）：这局赢得最多的人付；赢够 20 倍底分扣 4 倍底分，不够不扣。
- * 底分 1：赢 20 豆及以上扣 4 豆；底分 2：40 扣 8；底分 5：100 扣 20；其他底分同比例。几家并列赢得最多就平摊（除不尽的零头算第一家）。
+ * 房费（DEC-20261122-一场收一次房费，改 DEC-20261112-大赢家付房费的每局收）：一场打完（打满局数，或有人豆子不够散桌）
+ * 由整场赢得最多的人付 4 倍底分，不看赢了多少（底分 1 扣 4 豆、底分 2 扣 8、底分 5 扣 20）；整场没人赢（都 ≤ 0）不收。
+ * 几家并列赢得最多就平摊（除不尽的零头算第一家）。totals 是这一场每人的累计输赢。
  */
-export function roundFee(baseBeans: unknown, paid: readonly Posting[]): Posting[] {
+export function matchFee(baseBeans: unknown, totals: readonly Posting[]): Posting[] {
   const base = beanUnits(baseBeans ?? '0');
-  const top = paid.reduce((max, posting) => beanUnits(posting.amount) > max ? beanUnits(posting.amount) : max, 0n);
-  if (base <= 0n || top <= 0n || top < base * 20n) return [];
-  const winners = paid.filter(posting => beanUnits(posting.amount) === top).map(posting => posting.userId).sort();
+  const top = totals.reduce((max, posting) => beanUnits(posting.amount) > max ? beanUnits(posting.amount) : max, 0n);
+  if (base <= 0n || top <= 0n) return [];
+  const winners = totals.filter(posting => beanUnits(posting.amount) === top).map(posting => posting.userId).sort();
   // 平摊按分（0.01 豆）切，零头给第一家。
   const cent = beanUnits('0.01'), total = base * 4n, each = total / BigInt(winners.length) / cent * cent, rest = total - each * BigInt(winners.length);
   return winners.map((userId, index) => ({ userId, amount: unitsMoney(-(each + (index === 0 ? rest : 0n))) }));
@@ -304,7 +305,7 @@ export class RoomService extends EventEmitter {
         const atMs = this.now();
         const interactionState = engine.interactions ? planInteractions({ engine, snapshot, playerIds: sortedIds, roundId, atMs,
           autoPlayUserIds: members.rows.filter(member => member.auto_play).map(member => member.user_id), previous: null }) : null;
-        // 开局不再按局数先扣房费，改成每局结算时由最大赢家付（DEC-20261112-大赢家付房费，见 roundFee）。
+        // 开局不扣房费，一场打完由整场大赢家付（DEC-20261122-一场收一次房费，见 matchFee）。
         await tx.query("INSERT INTO rounds(id,room_id,number,state,snapshot,initial_snapshot,policy_snapshot,interaction_state,initial_interaction_state,next_action_at) VALUES($1,$2,$3,'playing',$4,$4,$5,$6,$6,$7)", [roundId, roomId, room.current_round + 1, JSON.stringify(snapshot), JSON.stringify(policy), interactionState ? JSON.stringify(interactionState) : null, this.scheduledTimestamp(interactionState)]);
         await tx.query("UPDATE rooms SET state='playing',current_round=current_round+1,fee_charged=true WHERE id=$1", [roomId]);
         await this.event(tx, roomId, actor.id, `round-start:${roundId}`, { type: 'round_started', roundId, number: room.current_round + 1, atMs,
@@ -581,10 +582,23 @@ export class RoomService extends EventEmitter {
       reason: endReason === 'dissolved' ? 'Confirmed scores at unanimous dissolution' : 'Automatic round settlement', postings };
     const operation = await appendOperation(tx, operationSpec);
     if (operation.replayed) return [];
-    // 房费：每局结算时由这局赢得最多的人付（DEC-20261112-大赢家付房费）；单独一笔，不进这局的输赢，回放照样对得上。
-    // 上线前开局已经按局数扣过房费的房间，这一场打完都不再收（新旧交接，不重复收）。
-    const charged = (await tx.query("SELECT 1 FROM ledger_operations WHERE room_id=$1 AND kind='room_fee' AND round_id IS NULL", [room.id])).rows.length > 0;
-    const fee = endReason === 'completed' && !charged ? roundFee(room.rules?.baseBeans, postings) : [];
+    // 房费：一场打完（打满局数或有人豆子不够散桌）由整场赢得最多的人付（DEC-20261122-一场收一次房费）；同意解散不收。
+    // 记在最后一局下面，单独一笔，不进这局的输赢，回放照样对得上；最多扣到 0。
+    // 这一场已经收过房费的（上线前开局按局数扣的，或改之前每局收的）不再收，新旧交接不重复收。
+    const charged = (await tx.query("SELECT 1 FROM ledger_operations WHERE room_id=$1 AND kind='room_fee'", [room.id])).rows.length > 0;
+    let fee: Posting[] = [];
+    if (endReason === 'completed' && plan.closed && !charged) {
+      const totals = new Map<string, bigint>(ids.map(id => [id, 0n]));
+      const earlier = await tx.query("SELECT results FROM rounds WHERE room_id=$1 AND state='settled' AND id<>$2", [room.id, roundId]);
+      for (const posting of [...earlier.rows.flatMap(row => (row.results ?? []) as Posting[]), ...postings])
+        if (totals.has(posting.userId)) totals.set(posting.userId, totals.get(posting.userId)! + beanUnits(posting.amount));
+      const after = new Map(operation.entries.map(entry => [entry.userId, beanUnits(money(entry.balanceAfter))]));
+      fee = matchFee(room.rules?.baseBeans, [...totals].map(([userId, units]) => ({ userId, amount: unitsMoney(units) })))
+        .map(posting => {
+          const left = after.get(posting.userId) ?? 0n, owed = -beanUnits(posting.amount);
+          return { userId: posting.userId, amount: unitsMoney(-(owed < left ? owed : left)) };
+        }).filter(posting => beanUnits(posting.amount) !== 0n);
+    }
     const feeSpec = { key: `room-fee:${roundId}`, kind: 'room_fee' as const, roomId: room.id, roundId, reason: 'Round winner room fee', postings: fee };
     const feeChanges = fee.length ? balanceChanges(await appendOperation(tx, feeSpec), feeSpec) : [];
     await tx.query('UPDATE room_members SET ready=false WHERE room_id=$1', [room.id]);
@@ -671,6 +685,27 @@ export class RoomService extends EventEmitter {
     });
     if (cleared) { this.emit('seatCleared', { roomId, userId, idleMinutes }); this.emit('changed', roomId); }
     return cleared;
+  }
+
+  /**
+   * 大厅桌局间放着没人继续（DEC-20261122-局间没人继续自动散）：上一局结完超过 minutes 分钟还没开下一局，房间直接散，
+   * 大家回大厅。每局已经结过账，豆子不动；这一场没打完，不收房费。大厅上看得到的桌（系统桌、公开到大厅的房）才管，私人房不管。
+   */
+  async closeIdleBetweenRounds(roomId: string, minutes: number): Promise<boolean> {
+    const closed = await this.db.transaction(async tx => {
+      const room = (await tx.query('SELECT * FROM rooms WHERE id=$1 FOR UPDATE', [roomId])).rows[0];
+      if (room?.visibility !== 'public' || room.state !== 'between_rounds') return false;
+      const idle = await tx.query("SELECT 1 FROM rounds WHERE room_id=$1 AND number=$2 AND state='settled' AND settled_at <= now() - make_interval(mins => $3)",
+        [roomId, room.current_round, minutes]);
+      if (!idle.rows.length) return false;
+      await tx.query("UPDATE rooms SET state='closed',closed_at=now() WHERE id=$1", [roomId]);
+      await tx.query('DELETE FROM dissolve_votes WHERE room_id=$1', [roomId]);
+      await tx.query('INSERT INTO audit_events(id,actor_id,kind,details) VALUES($1,$2,$3,$4)',
+        [randomUUID(), SYSTEM_ACCOUNT_ID, 'lobby_room_idle_closed', JSON.stringify({ roomId, round: room.current_round, minutes })]);
+      return true;
+    });
+    if (closed) this.emit('changed', roomId);
+    return closed;
   }
 
   /** 后台调少常驻空桌或停用模板时，关掉多出来的空系统桌；有人坐了就不动。 */
