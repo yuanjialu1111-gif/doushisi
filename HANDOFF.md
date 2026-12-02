@@ -1,9 +1,10 @@
-# 当前任务（2026-12-02 苹果先走网页版：本机改好并提交，等用户同意上 123、装根证书）
+# 当前任务（2026-12-02 苹果先走网页版：已上 123，等用户 iPhone 装根证书试玩）
 
 - **决策**：DEC-20261202-苹果先走网页版（原生 App 那条暂停：没 Xcode，DEC-20261202-苹果包原生引擎留着）。iPhone 用 Safari 开 `https://123.99.195.114:8443/client/`，「分享 → 添加到主屏幕」当 App 用。
 - **查到**：123 上 `/client/` 和本机文件哈希一致。iPhone 打不开的根因是证书：自建根证书没装到手机上；而且 123 的服务器证书有效期 5 年，苹果要求不超过 825 天（`security verify-cert` 报 `OtherTrustValidityPeriod`），装了根证书也照样不认。用同一根证书、同一私钥新签 800 天的 `.local/tls-123/server-800d.crt`，苹果校验通过；安卓认的是根证书，换了不受影响。
 - **改了**（本机已提交）：`client/public/start.js` 网页版设横屏（手机竖着拿时引擎把画面转过来，原生包不走这里）；`index.html` 加主屏幕图标 `apple-touch-icon.png`（安卓图标裁成 180）、名字「四川红二十」、状态栏黑色。接入层 18 过；手机尺寸 844×390 和 375×812 走过登录页、注册、完善资料、首页、大厅，竖屏转向后点「进入大厅」位置对，控制台无报错。本机测试号 `ioswebqa1`（密码在 `.local/qa-accounts-iosweb.json`）。
-- **下一步**（要用户点头）：① 123 换 800 天证书（`/etc/doushisi-tls/fullchain.crt` = server-800d.crt + ca.crt，`nginx -t` 后 reload，旧文件留备份）；② 123 拉这次提交（只动 `/client/` 静态文件）；③ 用户 iPhone 装 `.local/tls-123/ca.crt`（AirDrop）并在「证书信任设置」打开完全信任，再用 Safari 打开地址、添加到主屏幕。给玩家用最好买域名配正规证书，不让玩家装根证书。
+- **部署 123**（2026-12-02 22:42 北京时间，用户「上 123」）：① 证书：`/etc/doushisi-tls/fullchain.crt` 换成 800 天的（到 2029-02-09，同一根证书、同一私钥），旧的留 `fullchain-5y-backup-20261202.crt`，`nginx -t` 过后 reload（不停服）；线上证书 `security verify-cert` 苹果校验通过。安卓包信任的是根证书（`res/raw/doushisi_ca.pem`），不受影响。② 代码：先推 GitHub（b95f328..509d9d2），bundle 快进 609da00 → 509d9d2；只动 `/client/` 静态文件，没 build、没重启。七项自检 + 主屏幕图标 200，start.js / index.html / 图标 / 热更新清单和本机一致。
+- **下一步**（用户自己做）：iPhone 装 `.local/tls-123/ca.crt`（AirDrop）→「设置 → 通用 → 关于本机 → 证书信任设置」打开完全信任 → Safari 打开 `https://123.99.195.114:8443/client/` → 分享 → 添加到主屏幕。真 iPhone 上还没试过（声音、手感、牌桌）。回滚证书：`cp -p fullchain-5y-backup-20261202.crt fullchain.crt && systemctl reload nginx`。
 
 # 当前任务（2026-11-22 玩家反馈：流局查叫、翻到第四张杠、大吊车不看红点、梯梯翻、房费一场一次、卡住的房间自动散）
 
